@@ -380,6 +380,10 @@ def indisponibilidade_view(request):
 @login_required
 def gerar_pdf_solicitacao_view(request, solicitacao_id):
     solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id)
+    return render(request, 'pdf/_report_solicitacao.html', _contexto_impressao_solicitacao(request, solicitacao))
+
+
+def _contexto_impressao_solicitacao(request, solicitacao):
     campos_schema = copy.deepcopy(solicitacao.dados_preenchidos.get('schema', []))
     dados_valores = solicitacao.dados_preenchidos.get('values', {})
     campos_formatados = []
@@ -439,7 +443,7 @@ def gerar_pdf_solicitacao_view(request, solicitacao_id):
         'usuario_impressao': request.user
     }
 
-    return render(request, 'pdf/_report_solicitacao.html', context)
+    return context
 
 def _lotacoes_do_relatorio(user):
     if user.is_adm:
@@ -548,6 +552,15 @@ def relatorio_colaborador_view(request, colaborador_id=None):
         colaborador=colaborador, historico_completo=historico_completo,
         solicitacoes=qs.select_related('tipo_documento').order_by('-data', '-pk'),
     )
+    if request.GET.get('detalhes') == '1':
+        context['detalhes_solicitacoes'] = [
+            _contexto_impressao_solicitacao(request, solicitacao)
+            for solicitacao in qs.select_related(
+                'tipo_documento', 'colaborador__cargo', 'colaborador__lotacao',
+                'colaborador_secundario',
+            ).order_by('data', 'pk')
+        ]
+        return render(request, 'pdf/_report_colaborador_completo.html', context)
     return render(request, 'pdf/_report_colaborador.html', context)
 
 

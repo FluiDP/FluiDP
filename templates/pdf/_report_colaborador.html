@@ -22,6 +22,8 @@
     <label>De <input class="block rounded border p-2" type="date" name="data_inicio" value="{{ data_inicio }}"></label>
     <label>Até <input class="block rounded border p-2" type="date" name="data_fim" value="{{ data_fim }}"></label>
     <button class="rounded bg-primary px-4 py-2 text-white" type="submit">Consultar</button>
+    <button class="rounded border border-primary px-4 py-2 text-primary" type="submit"
+            name="detalhes" value="1" formtarget="_blank">Imprimir com todos os detalhes</button>
 </form>
 {% if historico_completo %}
 <p class="my-3 text-sm text-gray-600">Todo o histórico disponível no seu escopo de acesso.</p>

@@ -6,7 +6,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Cargo, CustomUser, Lotacao, Solicitacao, TipoDocumento
+from .models import Cargo, CustomUser, LogAprovacao, Lotacao, Solicitacao, TipoDocumento
 from .reports import horas_solicitacao, minutos_duracao
 
 
@@ -126,6 +126,31 @@ class RelatorioArquivamentoTests(TestCase):
         self.assertEqual(self.client.get(reverse('relatorio_solicitacao_detalhe',
                                                  args=[self.colab.pk, sol.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse('relatorio_colaborador', args=[externo.pk])).status_code, 404)
+
+    def test_impressao_consolidada_inclui_historico_e_respeita_sigilo(self):
+        self.client.force_login(self.dp)
+        sol = Solicitacao.objects.filter(colaborador=self.colab).first()
+        sol.dados_preenchidos = {
+            'schema': [{'name': 'motivo', 'type': 'text', 'label': 'Motivo registrado'}],
+            'values': {'motivo': 'Detalhe histórico preservado'},
+        }
+        sol.save()
+        sol.logs.create(ator=self.colab, acao=LogAprovacao.AcaoChoices.COMENTARIO,
+                        detalhes='Comentário para conferência')
+        sol.logs.create(ator=self.diretor, acao=LogAprovacao.AcaoChoices.APROVADO_DIRETOR,
+                        detalhes='Observação protegida da direção')
+        url = reverse('relatorio_colaborador', args=[self.colab.pk])
+        self.assertContains(self.client.get(url), 'Imprimir com todos os detalhes')
+        resposta = self.client.get(url, {'detalhes': '1'})
+        self.assertEqual(len(resposta.context['detalhes_solicitacoes']), 25)
+        self.assertContains(resposta, 'Detalhe histórico preservado')
+        self.assertContains(resposta, 'Comentário para conferência')
+        self.assertNotContains(resposta, 'Observação protegida da direção')
+        self.assertContains(resposta, '<html', count=1)
+        self.assertContains(resposta, 'window.print()', count=1)
+        invalido = self.client.get(url, {'detalhes': '1', 'periodo': 'personalizado',
+                                        'data_inicio': 'invalido'})
+        self.assertEqual(invalido.context['detalhes_solicitacoes'], [])
 
     def test_25_solicitacoes_com_arquivadas_status_e_ultimo_instante_do_dia(self):
         self.client.force_login(self.diretor)

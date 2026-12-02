@@ -1,0 +1,25 @@
+{% extends 'pdf/print.html' %}
+{% block title %}Histórico completo de solicitações — {{ colaborador.matricula }}{% endblock %}
+{% block content %}
+<h2 class="text-xl font-bold text-primary">Atividade do colaborador em solicitações</h2>
+<h3 class="mt-2 text-lg font-semibold">{{ colaborador.get_full_name|default:colaborador.username }}</h3>
+<p class="text-sm text-gray-600">Matrícula {{ colaborador.matricula|default:"—" }} · {{ colaborador.lotacao|default:"Sem lotação" }}</p>
+<p class="mt-2 text-sm text-gray-600">
+    {% if historico_completo %}Todo o histórico disponível no seu escopo de acesso.{% else %}
+    Aberturas de {{ periodo_inicio|date:"d/m/Y" }} a {{ periodo_fim|date:"d/m/Y" }}.{% endif %}
+    {{ detalhes_solicitacoes|length }} solicitações, incluindo arquivadas, canceladas e recusadas.
+</p>
+{% if erro_periodo and not historico_completo %}<p role="alert" class="my-3 text-red-700">{{ erro_periodo }}</p>{% endif %}
+{% for detalhe in detalhes_solicitacoes %}
+<section class="mt-8" style="break-before:page">
+    <h3 class="mb-3 text-lg font-bold">Solicitação #{{ detalhe.solicitacao.pk }}</h3>
+    <p class="mb-4 text-sm text-gray-600">
+        {% if detalhe.solicitacao.colaborador_id == colaborador.pk %}Aberta pelo colaborador{% else %}Participação como colaborador secundário{% endif %}
+        · {{ detalhe.solicitacao.get_status_display }}{% if detalhe.solicitacao.arquivado %} · Arquivada{% endif %}
+    </p>
+    {% include "pdf/_solicitacao_conteudo.html" with solicitacao=detalhe.solicitacao campos_rows=detalhe.campos_rows logs=detalhe.logs exibir_responsavel=detalhe.exibir_responsavel %}
+</section>
+{% empty %}
+<p class="my-4 text-gray-600">Nenhuma solicitação encontrada.</p>
+{% endfor %}
+{% endblock %}

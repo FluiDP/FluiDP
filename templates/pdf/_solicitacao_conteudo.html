@@ -1,0 +1,141 @@
+{% load static custom_filters %}
+{% verificar_horas solicitacao.dados_preenchidos.schema solicitacao.dados_preenchidos.values as avisos_de_horas %}
+    <div class="flex justify-between items-start mb-8 border-b-2 border-primary pb-4">
+        <div>
+            {% if tema.logo %}
+                <img src="{{ tema.logo.url }}" alt="Logo Empresa" class="h-12 mb-6">
+            {% else %}
+                <img src="{% static 'images/logo-login-slate-400.svg' %}" alt="FluiDP" class="h-10 mb-6">
+            {% endif %}
+            <h2 class="text-2xl font-bold text-gray-900 uppercase">{{ solicitacao.tipo_documento.nome_documento }}</h2>
+        </div>
+        <div class="text-right">
+            <div class="inline-block px-3 py-1 rounded bg-gray-100 text-gray-700 font-bold text-sm border border-gray-200">
+                {% if request.user.is_adm %}{{ solicitacao.get_status_display }}{% elif solicitacao.status == 'PENDENTE_DIRETOR' or solicitacao.status == 'PENDENTE_DP' %}Recebido pelo DP{% endif %}
+            </div>
+            <p class="text-xs text-gray-400 mt-2">Data: {{ solicitacao.data|date:"d/m/Y" }}</p>
+        </div>
+    </div>
+
+    <div class="mb-8 break-inside-avoid">
+        <h3 class="text-sm font-bold text-primary uppercase mb-2 border-b border-gray-200 pb-1">
+            Dados do Colaborador Solicitante
+        </h3>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            <div>
+                <span class="block text-xs text-gray-500 font-semibold uppercase">Nome</span>
+                <span class="block text-gray-900 font-medium">{{ solicitacao.colaborador.get_full_name }}</span>
+            </div>
+            <div>
+                <span class="block text-xs text-gray-500 font-semibold uppercase">Matrícula</span>
+                <span class="block text-gray-900">{{ solicitacao.colaborador.matricula }}</span>
+            </div>
+            <div>
+                <span class="block text-xs text-gray-500 font-semibold uppercase">Lotação</span>
+                <span class="block text-gray-900">{{ solicitacao.colaborador.lotacao }}</span>
+            </div>
+            <div>
+                <span class="block text-xs text-gray-500 font-semibold uppercase">Cargo</span>
+                <span class="block text-gray-900">{{ solicitacao.colaborador.cargo }}</span>
+            </div>
+        </div>
+    </div>
+
+    {% if solicitacao.colaborador_secundario %}
+    <div class="mb-8 break-inside-avoid p-4 bg-gray-50 rounded-lg border border-gray-100">
+        <h3 class="text-sm font-bold text-gray-700 uppercase mb-2">
+            Troca com (substituto):
+        </h3>
+        <div class="grid grid-cols-2 gap-4 text-sm">
+            <div>
+                <span class="text-gray-500">Nome:</span>
+                <span class="font-medium ml-1">{{ solicitacao.colaborador_secundario.get_full_name }}</span>
+            </div>
+            <div>
+                <span class="text-gray-500">Matrícula:</span>
+                <span class="font-medium ml-1">{{ solicitacao.colaborador_secundario.matricula }}</span>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="mb-8 break-inside-avoid">
+        <h3 class="text-sm font-bold text-primary uppercase mb-4 border-b border-gray-200 pb-1">
+            Detalhes da Solicitação
+        </h3>
+
+        <div class="grid grid-cols-1 gap-y-6">
+            {% for row in campos_rows %}
+                <div class="grid grid-cols-2 gap-6 break-inside-avoid">
+                    {% for campo in row %}
+
+                        {% if campo.type == 'label' %}
+                            <div class="col-span-2">{% include "partials/_solicitacao_aviso.html" %}</div>
+                        {% elif campo.type == 'repeater' %}
+                            <div class="col-span-2 mt-2 mb-2">
+                                {% include "partials/_solicitacao_tabela.html" with itens=campo.valor_exibicao impressao=True %}
+                            </div>
+
+                        {% else %}
+                            <div class="break-inside-avoid">
+                                <span class="block text-xs text-gray-500 font-semibold uppercase mb-1">{{ campo.label }}</span>
+                                <div class="text-sm text-gray-900 bg-gray-50 p-2 rounded border border-gray-100 min-h-10 flex items-center">
+                                    {{ campo.valor_exibicao|default:"-"|linebreaksbr }}{% aviso_horas avisos_de_horas campo.name as aviso %}{% include "partials/_time_warning.html" %}
+                                </div>
+                            </div>
+                        {% endif %}
+
+                    {% endfor %}
+                </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="mt-8">
+        <h3 class="text-sm font-bold text-primary uppercase mb-2 border-b border-gray-200 pb-1" style="break-after: avoid">
+            Histórico e Assinaturas Digitais
+        </h3>
+        <table id="historico-assinaturas" class="w-full text-sm border-collapse" style="table-layout:fixed; overflow-wrap:anywhere">
+            <colgroup>
+                <col style="width:16%">
+                <col style="width:28%">
+                {% if exibir_responsavel %}<col style="width:26%">{% endif %}
+                <col>
+            </colgroup>
+            <thead>
+                <tr class="bg-gray-100 border-b border-gray-200 text-xs text-gray-600 uppercase">
+                    <th scope="col" class="py-2 px-3 text-left font-semibold">Data/Hora</th>
+                    <th scope="col" class="py-2 px-3 text-left font-semibold">Ação</th>
+                    {% if exibir_responsavel %}
+                        <th scope="col" class="py-2 px-3 text-left font-semibold">Responsável</th>
+                    {% endif %}
+                    <th scope="col" class="py-2 px-3 text-left font-semibold">Observações</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for log in logs %}
+                    <tr class="break-inside-avoid">
+                        <td class="py-2 px-3 text-gray-500 text-xs" style="vertical-align:top">
+                            {{ log.data_acao|date:"d/m/Y" }}<br>{{ log.data_acao|date:"H:i" }}
+                        </td>
+                        <td class="py-2 px-3 font-bold text-primary" style="vertical-align:top">{{ log.get_acao_display }}</td>
+                        {% if exibir_responsavel %}
+                            <td class="py-2 px-3 text-gray-900" style="vertical-align:top">
+                                {% if log.acao == 'REVERSAO' and log.ator.username == 'sistema_automacao' %}
+                                    Automático - Sistema
+                                {% elif log.acao == 'CANCELAMENTO_SISTEMA' or log.ator.username == 'sistema_automacao' %}
+                                    Sistema
+                                {% else %}
+                                    {{ log.ator.get_full_name|default:log.ator.username }}
+                                    {% if log.ator.cargo %}<span class="block text-xs text-gray-500">{{ log.ator.cargo }}</span>{% endif %}
+                                {% endif %}
+                            </td>
+                        {% endif %}
+                        <td class="py-2 px-3 text-gray-500 text-xs italic" style="vertical-align:top">{{ log.detalhes|default:"—"|linebreaksbr }}</td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="{% if exibir_responsavel %}4{% else %}3{% endif %}" class="py-3 px-3 text-gray-500 text-center">Nenhum registro disponível.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
