@@ -36,6 +36,16 @@ case "$process" in
         echo "Iniciando worker do Django Q..."
         exec python manage.py qcluster
         ;;
+    scheduler)
+        echo "Iniciando escalonamento automático de solicitações..."
+        while true; do
+            python manage.py request_scheduler || {
+                status=$?
+                echo "Escalonamento automático falhou (código $status). Nova tentativa em 60 segundos." >&2
+            }
+            sleep 60
+        done
+        ;;
     *)
         echo "FLUIDP_PROCESS inválido: $process" >&2
         exit 2

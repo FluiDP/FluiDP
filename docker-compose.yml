@@ -45,3 +45,10 @@ services:
       - ./staticfiles:/app/staticfiles_prod:ro
       - ./media:/app/media
     stop_grace_period: 30s
+
+  scheduler:
+    <<: *app
+    environment:
+      FLUIDP_PROCESS: scheduler
+    volumes:
+      - ./media:/app/media

@@ -69,6 +69,7 @@ Os serviços são separados por responsabilidade:
 - `migrate`: aplica migrations, compila o Tailwind e coleta os arquivos estáticos; termina após concluir.
 - `web`: executa o Gunicorn; o restart comum não executa migrations.
 - `worker`: processa a fila e os e-mails pelo Django Q; o restart comum não executa migrations.
+- `scheduler`: executa `request_scheduler` ao iniciar e aguarda 60 segundos entre execuções, todos os dias.
 
 1. No servidor, clone ou atualize o repositório.
 2. Certifique-se de ter criado o arquivo `.env` na raiz do projeto com as credenciais de produção (Banco de dados, E-mail, `DJANGO_DEBUG=False`).
@@ -83,7 +84,7 @@ Os serviços são separados por responsabilidade:
 5. Confirme a saúde e acompanhe os logs:
     ```bash
     docker compose ps
-    docker compose logs -f migrate web worker
+    docker compose logs -f migrate web worker scheduler
     ```
 
 > Atenção: o restart comum não executa migrations. O serviço `migrate` só participa quando o perfil `maintenance` é solicitado explicitamente. Nunca reutilize credenciais de produção em testes locais e não execute esse perfil em produção antes de validar backup e plano de retorno.
@@ -112,7 +113,7 @@ docker compose --env-file .env.docker.example \
 
 ### Inicialização via systemd em produção
 
-O arquivo `deploy/systemd/sistemadp.service` mantém o comando operacional `systemctl restart sistemadp`, mas passa a controlar os containers `web` e `worker`. O PostgreSQL e o Nginx permanecem no host.
+O arquivo `deploy/systemd/sistemadp.service` controla os containers `web`, `worker` e `scheduler`. Ao atualizar uma instalação existente, atualize a unit instalada e execute `systemctl daemon-reload` antes de `systemctl restart sistemadp`. Se houver uma entrada de cron para `request_scheduler`, desative-a ao ativar o serviço `scheduler`. O PostgreSQL e o Nginx permanecem no host.
 
 Migrations são deliberadamente separadas do restart comum:
 
@@ -124,7 +125,7 @@ Antes de instalar a unit em produção é obrigatório validar backup/retorno, a
 
 **Comandos Úteis no Docker:**
 * Para ver os logs em tempo real:
-  `docker compose logs -f web worker`
+  `docker compose logs -f web worker scheduler`
 * Para criar um superusuário no banco de produção:
   `docker compose exec web python manage.py createsuperuser`
 * Para reiniciar a aplicação:
