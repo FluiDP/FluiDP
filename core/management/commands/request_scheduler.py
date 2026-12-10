@@ -10,7 +10,7 @@ User = get_user_model()
 
 class Command(BaseCommand):
     help = """
-    Verifica gestores ausentes (férias) ou mudanças de hierarquia e escalona solicitações pendentes.
+    Verifica gestores inativos, ausentes ou mudanças de hierarquia e escalona solicitações pendentes.
     Adicionalmente, trata solicitações que envolvam colaboradores indisponíveis.
     Cancela trocas de plantão e folga em andamento ao encerrar a janela de abertura.
     """
@@ -108,51 +108,54 @@ class Command(BaseCommand):
             if not gestor_atual:
                 continue
                 
-            is_ausente = gestor_atual.is_ausente
-            
-            is_gestor_valido = self.is_prox_gestor_na_hierarquia(sol.colaborador.lotacao, gestor_atual)
-            
-            if is_ausente or not is_gestor_valido:
-                novo_gestor = sol.colaborador.lotacao.find_gestor_disponivel(solicitante=sol.colaborador)
-                is_diretor = novo_gestor and novo_gestor.cargo and novo_gestor.cargo.hierarquia == Cargo.HierarquiaChoices.DIRETOR
+            lotacao = sol.colaborador.lotacao
+            if not gestor_atual.is_active:
+                motivo_txt = "está inativo"
+            elif gestor_atual.is_ausente:
+                motivo_txt = "encontra-se ausente"
+            elif not self.is_prox_gestor_na_hierarquia(lotacao, gestor_atual):
+                motivo_txt = "não é o responsável pelo colaborador no momento"
+            else:
+                continue
 
-                if novo_gestor and novo_gestor != gestor_atual:
-                    sol.aprovador_atual = novo_gestor
+            novo_gestor = lotacao.find_gestor_disponivel(
+                solicitante=sol.colaborador, somente_disponivel=True,
+            ) if lotacao else None
+            is_diretor = novo_gestor and novo_gestor.cargo and novo_gestor.cargo.hierarquia == Cargo.HierarquiaChoices.DIRETOR
 
-                    if is_diretor:
-                        sol.status = Solicitacao.StatusChoices.PENDENTE_DIRETOR
-                    else:
-                        sol.status = Solicitacao.StatusChoices.PENDENTE_GESTOR
-                        
-                    sol.save()
+            if novo_gestor and novo_gestor != gestor_atual:
+                sol.aprovador_atual = novo_gestor
+
+                if is_diretor:
+                    sol.status = Solicitacao.StatusChoices.PENDENTE_DIRETOR
+                else:
+                    sol.status = Solicitacao.StatusChoices.PENDENTE_GESTOR
                     
-                    motivo_txt = "encontra-se ausente" if is_ausente else "não é o responsável pelo colaborador no momento"
-                    
-                    LogAprovacao.objects.create(
-                        solicitacao=sol,
-                        ator=sistema_user,
-                        acao=LogAprovacao.AcaoChoices.COMENTARIO,
-                        detalhes=f'Escalonamento Automático: O aprovador anterior ({gestor_atual.get_full_name()}) {motivo_txt}. Solicitação encaminhada para {"direção" if is_diretor else "novo aprovador (" + novo_gestor.get_full_name() + ")"}.'
-                    )
-                    
-                    self.stdout.write(self.style.SUCCESS(f"{self.data_hora} - Solicitação #{sol.id} escalonada para {novo_gestor.get_full_name()}"))
-                    count_escalonadas += 1
+                sol.save()
                 
-                elif not novo_gestor:
-                    sol.status = Solicitacao.StatusChoices.PENDENTE_DP
-                    sol.aprovador_atual = None
-                    sol.save()
+                LogAprovacao.objects.create(
+                    solicitacao=sol,
+                    ator=sistema_user,
+                    acao=LogAprovacao.AcaoChoices.COMENTARIO,
+                    detalhes=f'Escalonamento Automático: O aprovador anterior ({gestor_atual.get_full_name()}) {motivo_txt}. Solicitação encaminhada para {"direção" if is_diretor else "novo aprovador (" + novo_gestor.get_full_name() + ")"}.'
+                )
 
-                    motivo_txt = "encontra-se ausente" if is_ausente else "não é o responsável pelo colaborador no momento"
-                    
-                    LogAprovacao.objects.create(
-                        solicitacao=sol,
-                        ator=sistema_user,
-                        acao=LogAprovacao.AcaoChoices.COMENTARIO,
-                        detalhes=f'Escalonamento Automático: O aprovador anterior ({gestor_atual.get_full_name()}) {motivo_txt} e não houveram substitutos disponíveis. Encaminhado ao DP.'
-                    )
-                    self.stdout.write(self.style.WARNING(f"{self.data_hora} - Solicitação #{sol.id} enviada ao DP (Sem chefia disponível)."))
-                    count_escalonadas += 1
+                self.stdout.write(self.style.SUCCESS(f"{self.data_hora} - Solicitação #{sol.id} escalonada para {novo_gestor.get_full_name()}"))
+                count_escalonadas += 1
+
+            elif not novo_gestor:
+                sol.status = Solicitacao.StatusChoices.PENDENTE_DP
+                sol.aprovador_atual = None
+                sol.save()
+
+                LogAprovacao.objects.create(
+                    solicitacao=sol,
+                    ator=sistema_user,
+                    acao=LogAprovacao.AcaoChoices.COMENTARIO,
+                    detalhes=f'Escalonamento Automático: O aprovador anterior ({gestor_atual.get_full_name()}) {motivo_txt} e não houveram substitutos disponíveis. Encaminhado ao DP.'
+                )
+                self.stdout.write(self.style.WARNING(f"{self.data_hora} - Solicitação #{sol.id} enviada ao DP (Sem chefia disponível)."))
+                count_escalonadas += 1
 
         prazo_arquivamento = timezone.now() - timedelta(days=DIAS_ARQUIVAMENTO_SOLICITACOES)
 
@@ -188,9 +191,11 @@ class Command(BaseCommand):
         while atual and atual.id not in visitados:
             visitados.add(atual.id)
             
-            chefia_ausente = getattr(atual.chefia, 'is_ausente', False) if atual.chefia else False
+            chefia_indisponivel = (
+                atual.chefia is None or not atual.chefia.is_active or atual.chefia.is_ausente
+            )
             
-            if atual.chefia == gestor or (atual.chefia_secundaria == gestor and (atual.chefia is None or chefia_ausente)):
+            if atual.chefia == gestor or (atual.chefia_secundaria == gestor and chefia_indisponivel):
                 return True
                 
             if atual.chefia is not None or atual.chefia_secundaria is not None:
