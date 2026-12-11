@@ -671,11 +671,20 @@ class Solicitacao(models.Model):
             return None
         abertura = timezone.localtime(self.data).date()
         referencia = self.mes_referencia or tipo.obter_mes_referencia(abertura)
-        return tipo.motivo_prazo_expirado(
+        motivo = tipo.motivo_prazo_expirado(
             self.dados_preenchidos.get('values', {}), abertura,
             mes_referencia=referencia, data_consulta=data_consulta,
             verificar_antecedencia=False,
         )
+        if motivo and self.tem_aceite_colega_e_aprovacao_gestor():
+            return None
+        return motivo
+
+    def tem_aceite_colega_e_aprovacao_gestor(self):
+        acoes = self.logs.model.AcaoChoices
+        exigidas = {acoes.ACEITE_SECUNDARIO, acoes.APROVADO_GESTOR}
+        registradas = self.decisoes_validas().filter(acao__in=exigidas).values_list('acao', flat=True)
+        return exigidas.issubset(registradas)
 
     @property
     def is_pendente(self):

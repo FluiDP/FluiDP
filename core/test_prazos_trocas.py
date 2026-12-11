@@ -75,6 +75,21 @@ class PrazoTrocasTests(TestCase):
             self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 10, 25)))
             self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 11, 1)))
 
+    def test_duas_aprovacoes_validas_preservam_troca_apos_o_prazo(self):
+        sol = self.nova(status=Solicitacao.StatusChoices.PENDENTE_DIRETOR)
+        acoes = LogAprovacao.AcaoChoices
+        data = date(2026, 10, 11)
+        sol.logs.create(acao=acoes.ACEITE_SECUNDARIO, ator=self.aprovador)
+        self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(data))
+
+        aprovacao = sol.logs.create(acao=acoes.APROVADO_GESTOR, ator=self.aprovador)
+        self.assertIsNone(cancelar_solicitacao_por_prazo(sol, data))
+        sol.refresh_from_db()
+        self.assertEqual(sol.status, Solicitacao.StatusChoices.PENDENTE_DIRETOR)
+
+        sol.logs.create(acao=acoes.REVERSAO, ator=self.aprovador, decisao_anulada=aprovacao)
+        self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(data))
+
     def test_plantao_legado_sem_referencia_usa_data_original(self):
         sol = self.nova(referencia=None)
         self.assertIsNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 10, 10)))
