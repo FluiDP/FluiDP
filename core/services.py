@@ -64,7 +64,7 @@ def deve_enviar_email_notificacao(notificacao):
     return not is_direcao or notificacao.tipo == Notificacao.TipoChoices.RESUMO_SEMANAL
 
 
-def enviar_email_notificacao(notificacao_id):
+def enviar_email_notificacao(notificacao_id, connection=None):
     """Envia o e-mail correspondente sem propagar falhas para o fluxo principal."""
     try:
         notificacao = Notificacao.todos_objetos.select_related(
@@ -87,6 +87,7 @@ def enviar_email_notificacao(notificacao_id):
             body=strip_tags(html_content),
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[destinatario.email],
+            connection=connection,
         )
         email.attach_alternative(html_content, 'text/html')
 

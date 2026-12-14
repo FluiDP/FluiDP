@@ -647,44 +647,33 @@ class Solicitacao(models.Model):
         RECUSADO = 'RECUSADO', 'Recusado'
         CANCELADO = 'CANCELADO', 'Cancelado'
 
+    def permite_cancelamento_automatico(self):
+        if self.status not in (
+            self.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
+            self.StatusChoices.PENDENTE_GESTOR,
+        ):
+            return False
+        acoes = self.logs.model.AcaoChoices
+        return not self.decisoes_validas().filter(
+            acao__in=(acoes.APROVADO_GESTOR, acoes.APROVADO_DIRETOR, acoes.APROVADO_DP),
+        ).exists()
+
     def motivo_prazo_aprovacao_expirado(self, data_consulta=None):
-        """Trocas devem concluir o fluxo dentro da janela em que foram abertas."""
-        if self.is_finalizada:
+        """Aplica a janela de abertura enquanto a solicitação aguarda aceite ou chefia."""
+        if not self.permite_cancelamento_automatico():
             return None
         if self.prazo_aprovacao_excepcional:
             data_consulta = data_consulta or timezone.localdate()
             if data_consulta <= self.prazo_aprovacao_excepcional:
                 return None
-            acoes = self.logs.model.AcaoChoices
-            if self.decisoes_validas().filter(
-                acao__in=(acoes.APROVADO_GESTOR, acoes.APROVADO_DIRETOR),
-            ).exists():
-                return None
         tipo = self.tipo_documento
-        nome = tipo.nome_documento.casefold().replace('ã', 'a')
-        campos = {campo.get('name') for campo in tipo.definicao_formulario}
-        is_troca = (
-            ('troca' in nome and ('plantao' in nome or 'folga' in nome))
-            or bool(campos & {'data_plantao_origem', 'data_folga_origem'})
-        )
-        if not is_troca:
-            return None
         abertura = timezone.localtime(self.data).date()
         referencia = self.mes_referencia or tipo.obter_mes_referencia(abertura)
-        motivo = tipo.motivo_prazo_expirado(
+        return tipo.motivo_prazo_expirado(
             self.dados_preenchidos.get('values', {}), abertura,
             mes_referencia=referencia, data_consulta=data_consulta,
             verificar_antecedencia=False,
         )
-        if motivo and self.tem_aceite_colega_e_aprovacao_gestor():
-            return None
-        return motivo
-
-    def tem_aceite_colega_e_aprovacao_gestor(self):
-        acoes = self.logs.model.AcaoChoices
-        exigidas = {acoes.ACEITE_SECUNDARIO, acoes.APROVADO_GESTOR}
-        registradas = self.decisoes_validas().filter(acao__in=exigidas).values_list('acao', flat=True)
-        return exigidas.issubset(registradas)
 
     @property
     def is_pendente(self):

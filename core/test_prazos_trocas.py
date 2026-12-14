@@ -55,16 +55,13 @@ class PrazoTrocasTests(TestCase):
             self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 10, 13)))
             self.assertIsNotNone(self.nova(tipo).motivo_prazo_aprovacao_expirado(date(2026, 10, 12)))
 
-    def test_aprovacao_valida_da_chefia_preserva_excecao_apos_prazo(self):
+    def test_aprovacao_valida_da_chefia_preserva_apos_prazo(self):
         acoes = LogAprovacao.AcaoChoices
         for acao in (acoes.APROVADO_GESTOR, acoes.APROVADO_DIRETOR):
             with self.subTest(acao=acao):
                 sol = self.nova()
                 decisao = sol.logs.create(acao=acao, ator=self.aprovador)
                 depois_do_prazo = date(2026, 10, 13)
-                self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(depois_do_prazo))
-                sol.prazo_aprovacao_excepcional = date(2026, 10, 12)
-                sol.save(update_fields=['prazo_aprovacao_excepcional'])
                 self.assertIsNone(cancelar_solicitacao_por_prazo(sol, depois_do_prazo))
                 sol.logs.create(acao=acoes.REVERSAO, ator=self.aprovador, decisao_anulada=decisao)
                 self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(depois_do_prazo))
@@ -75,8 +72,8 @@ class PrazoTrocasTests(TestCase):
             self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 10, 25)))
             self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 11, 1)))
 
-    def test_duas_aprovacoes_validas_preservam_troca_apos_o_prazo(self):
-        sol = self.nova(status=Solicitacao.StatusChoices.PENDENTE_DIRETOR)
+    def test_aceite_sozinho_nao_preserva_troca_apos_o_prazo(self):
+        sol = self.nova()
         acoes = LogAprovacao.AcaoChoices
         data = date(2026, 10, 11)
         sol.logs.create(acao=acoes.ACEITE_SECUNDARIO, ator=self.aprovador)
@@ -85,7 +82,7 @@ class PrazoTrocasTests(TestCase):
         aprovacao = sol.logs.create(acao=acoes.APROVADO_GESTOR, ator=self.aprovador)
         self.assertIsNone(cancelar_solicitacao_por_prazo(sol, data))
         sol.refresh_from_db()
-        self.assertEqual(sol.status, Solicitacao.StatusChoices.PENDENTE_DIRETOR)
+        self.assertEqual(sol.status, Solicitacao.StatusChoices.PENDENTE_GESTOR)
 
         sol.logs.create(acao=acoes.REVERSAO, ator=self.aprovador, decisao_anulada=aprovacao)
         self.assertIsNotNone(sol.motivo_prazo_aprovacao_expirado(data))
@@ -116,14 +113,16 @@ class PrazoTrocasTests(TestCase):
         self.assertIsNone(sol.motivo_prazo_aprovacao_expirado(date(2026, 10, 10)))
 
     @patch('django.utils.timezone.localdate', return_value=date(2026, 10, 11))
-    def test_scheduler_cancela_todas_as_etapas_e_nao_duplica_historico(self, _):
+    def test_scheduler_cancela_so_etapas_iniciais_e_nao_duplica_historico(self, _):
         solicitacoes = [self.nova(status=status) for status in (
             Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
             Solicitacao.StatusChoices.PENDENTE_GESTOR,
+        )]
+        preservadas = {self.nova(status=status).pk: status for status in (
             Solicitacao.StatusChoices.PENDENTE_DIRETOR,
             Solicitacao.StatusChoices.PENDENTE_DP,
             Solicitacao.StatusChoices.LANCAMENTO,
-        )]
+        )}
         call_command('request_scheduler', stdout=StringIO())
         call_command('request_scheduler', stdout=StringIO())
         for sol in solicitacoes:
@@ -134,9 +133,10 @@ class PrazoTrocasTests(TestCase):
             self.assertEqual(Notificacao.todos_objetos.filter(
                 solicitacao=sol, tipo=Notificacao.TipoChoices.CANCELADA_SISTEMA).count(), 1)
             self.assertIsNotNone(sol.data_finalizacao)
+        self.assertEqual(dict(Solicitacao.objects.filter(pk__in=preservadas).values_list('pk', 'status')), preservadas)
 
-    def test_estados_terminais_e_outros_documentos_sao_preservados(self):
-        outro = TipoDocumento.objects.create(nome_documento='Outro documento', dia_inicio=25, dia_fim=10)
+    def test_estados_terminais_e_documentos_sem_prazo_sao_preservados(self):
+        outro = TipoDocumento.objects.create(nome_documento='Outro documento', dia_inicio=None, dia_fim=None)
         solicitacoes = [self.nova(status=status) for status in (
             Solicitacao.StatusChoices.FINALIZADO, Solicitacao.StatusChoices.RECUSADO,
             Solicitacao.StatusChoices.CANCELADO,
@@ -153,9 +153,6 @@ class PrazoTrocasTests(TestCase):
         for status in (
             Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
             Solicitacao.StatusChoices.PENDENTE_GESTOR,
-            Solicitacao.StatusChoices.PENDENTE_DIRETOR,
-            Solicitacao.StatusChoices.PENDENTE_DP,
-            Solicitacao.StatusChoices.LANCAMENTO,
         ):
             with self.subTest(status=status):
                 sol = self.nova(status=status)
@@ -192,7 +189,7 @@ class PrazoTrocasTests(TestCase):
         self.assertEqual(sol.status, Solicitacao.StatusChoices.CANCELADO)
 
     @patch('django.utils.timezone.localdate', return_value=date(2026, 10, 11))
-    def test_aprovacao_em_lote_cancela_vencida_e_aprova_valida(self, _):
+    def test_aprovacao_em_lote_preserva_etapas_avancadas(self, _):
         vencida = self.nova(status=Solicitacao.StatusChoices.PENDENTE_DP)
         outro = TipoDocumento.objects.create(nome_documento='Documento sem prazo')
         valida = self.nova(outro, status=Solicitacao.StatusChoices.PENDENTE_DP)
@@ -203,5 +200,11 @@ class PrazoTrocasTests(TestCase):
         self.assertEqual(resposta.status_code, 200)
         vencida.refresh_from_db()
         valida.refresh_from_db()
-        self.assertEqual(vencida.status, Solicitacao.StatusChoices.CANCELADO)
+        self.assertEqual(vencida.status, Solicitacao.StatusChoices.LANCAMENTO)
         self.assertEqual(valida.status, Solicitacao.StatusChoices.LANCAMENTO)
+
+    def test_prazo_se_aplica_a_outros_documentos_na_etapa_inicial(self):
+        tipo = TipoDocumento.objects.create(nome_documento='Outro documento', dia_inicio=25, dia_fim=10)
+        sol = self.nova(tipo)
+        self.assertIsNotNone(cancelar_solicitacao_por_prazo(sol, date(2026, 10, 11)))
+        self.assertEqual(sol.status, Solicitacao.StatusChoices.CANCELADO)

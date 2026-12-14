@@ -1,6 +1,7 @@
 from core.archiving import DIAS_ARQUIVAMENTO_SOLICITACOES
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 from datetime import timedelta
 from core.models import Solicitacao, LogAprovacao, Cargo
@@ -12,7 +13,7 @@ class Command(BaseCommand):
     help = """
     Verifica gestores inativos, ausentes ou mudanças de hierarquia e escalona solicitações pendentes.
     Adicionalmente, trata solicitações que envolvam colaboradores indisponíveis.
-    Cancela trocas de plantão e folga em andamento ao encerrar a janela de abertura.
+    Cancela solicitações vencidas que ainda aguardam aceite ou aprovação da chefia.
     """
 
     data_hora = None
@@ -37,12 +38,9 @@ class Command(BaseCommand):
             sistema_user.save()
 
         solicitacoes_pendencia_secundaria = Solicitacao.objects.filter(
-            status=Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO
-        ).select_related(
-            'colaborador',
-            'colaborador__lotacao',
-            'colaborador__cargo'
-        )
+            status=Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
+            colaborador_secundario__isnull=True,
+        ).values_list('pk', flat=True)
         
         solicitacoes_pendentes = Solicitacao.objects.filter(
             status=Solicitacao.StatusChoices.PENDENTE_GESTOR
@@ -66,11 +64,10 @@ class Command(BaseCommand):
         count_canceladas = 0
         count_arquivadas = 0
 
-        # Antes de qualquer escalonamento, encerra trocas fora da janela original.
-        em_andamento = Solicitacao.objects.exclude(status__in=[
-            Solicitacao.StatusChoices.CANCELADO,
-            Solicitacao.StatusChoices.RECUSADO,
-            Solicitacao.StatusChoices.FINALIZADO,
+        # Antes do escalonamento, verifica o prazo das solicitações nas etapas iniciais.
+        em_andamento = Solicitacao.objects.filter(status__in=[
+            Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
+            Solicitacao.StatusChoices.PENDENTE_GESTOR,
         ]).select_related('tipo_documento')
         # A fila de e-mails pode fechar conexões; não manter um cursor aberto
         # durante os cancelamentos e seus callbacks de notificação.
@@ -83,17 +80,19 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING(
                     f'{self.data_hora} - Solicitação #{sol.pk} cancelada: {motivo}.'))
 
-        for sol in solicitacoes_pendencia_secundaria:
-            colega = sol.colaborador_secundario
-            motivo_txt = ""
-
-            if not colega:
-                sol.status = Solicitacao.StatusChoices.CANCELADO
-                sol.save()
+        for pk in solicitacoes_pendencia_secundaria:
+            with transaction.atomic():
+                sol = Solicitacao.objects.select_for_update().filter(
+                    pk=pk, status=Solicitacao.StatusChoices.PENDENTE_ACEITE_SECUNDARIO,
+                    colaborador_secundario__isnull=True,
+                ).first()
+                if not sol or not sol.permite_cancelamento_automatico():
+                    continue
                 motivo_txt = "não há um colaborador substituto definido"
+                sol.status = Solicitacao.StatusChoices.CANCELADO
+                sol.aprovador_atual = None
+                sol.save(update_fields=['status', 'aprovador_atual'])
                 count_canceladas += 1
-
-            if motivo_txt:
                 LogAprovacao.objects.create(
                     solicitacao=sol,
                     ator=sistema_user,
