@@ -213,10 +213,60 @@ class SolicitacoesListagemTests(TestCase):
         cargo = Cargo.objects.create(nome_cargo='Gerente', hierarquia=Cargo.HierarquiaChoices.GERENTE)
         self.usuario.cargo = cargo
         self.usuario.save(update_fields=['cargo'])
+        self.usuario.groups.clear()
+        Lotacao.objects.filter(pk=self.lotacoes[0].pk).update(chefia=self.usuario)
         response = self.get_listing('gestor', {'sort': 'data'})
         self.assertTrue(response.context['solicitacoes'])
         for sol in response.context['solicitacoes']:
             self.assertEqual(sol.colaborador.lotacao_id, self.lotacoes[0].pk)
+
+    def test_listagem_e_filtro_respeitam_chefia_e_bloqueiam_o_ramo(self):
+        niveis = Cargo.HierarquiaChoices
+        gerente = Cargo.objects.create(nome_cargo='Gerente de teste', hierarquia=niveis.GERENTE)
+        coordenador = Cargo.objects.create(nome_cargo='Coordenador de teste', hierarquia=niveis.COORDENADOR)
+        gestor = CustomUser.objects.create_user(username='gestor_ramos', cargo=gerente, lotacao=self.lotacoes[0])
+        par = CustomUser.objects.create_user(username='chefia_nivel_igual', cargo=gerente)
+        subordinado = CustomUser.objects.create_user(username='chefia_nivel_inferior', cargo=coordenador)
+        hoje = timezone.now().date()
+        ausente = CustomUser.objects.create_user(
+            username='chefia_ausente', cargo=gerente, ausencia_inicio=hoje, ausencia_fim=hoje,
+        )
+
+        raiz = Lotacao.objects.create(nome_lotacao='Raiz direta externa', chefia=gestor)
+        livre = Lotacao.objects.create(nome_lotacao='Sem chefia', lotacao_pai=raiz)
+        inferior = Lotacao.objects.create(nome_lotacao='Chefia inferior', lotacao_pai=livre, chefia=subordinado)
+        igual = Lotacao.objects.create(nome_lotacao='Chefia equivalente', lotacao_pai=raiz, chefia=par)
+        bloqueada = Lotacao.objects.create(nome_lotacao='Filha de chefia equivalente', lotacao_pai=igual)
+        direta = Lotacao.objects.create(nome_lotacao='Vínculo direto sob bloqueio', lotacao_pai=igual, chefia=gestor)
+        substituida = Lotacao.objects.create(
+            nome_lotacao='Substituição por chefia equivalente', lotacao_pai=raiz,
+            chefia=ausente, chefia_secundaria=par,
+        )
+        sem_disponivel = Lotacao.objects.create(
+            nome_lotacao='Sem chefia disponível', lotacao_pai=raiz, chefia_secundaria=ausente,
+        )
+        esperadas = {raiz, livre, inferior, direta, sem_disponivel}
+        for lotacao in esperadas | {igual, bloqueada, substituida}:
+            pessoa = CustomUser.objects.create_user(username=f'pessoa_ramo_{lotacao.pk}', lotacao=lotacao)
+            Solicitacao.objects.create(colaborador=pessoa, tipo_documento=self.documentos[0])
+
+        self.client.force_login(gestor)
+        response = self.get_listing('gestor')
+        self.assertEqual(set(response.context['lotacoes']), esperadas)
+        self.assertEqual({sol.colaborador.lotacao for sol in response.context['solicitacoes']}, esperadas)
+        response = self.get_listing('gestor', {'lotacao': bloqueada.pk})
+        self.assertEqual(list(response.context['solicitacoes']), [])
+
+    def test_dp_e_tic_tem_acesso_integral_sem_cargo_de_chefia(self):
+        usuario = CustomUser.objects.create_user(username='perfil_acesso_integral')
+        for nome in ('DP', 'SYSTEM_ADMIN', 'TIC'):
+            with self.subTest(grupo=nome):
+                grupo, _ = Group.objects.get_or_create(name=nome)
+                usuario.groups.set([grupo])
+                self.client.force_login(usuario)
+                response = self.get_listing('gestor')
+                self.assertEqual(set(response.context['lotacoes']), set(self.lotacoes))
+                self.assertEqual(response.context['solicitacoes'].paginator.count, Solicitacao.objects.count())
 
     def test_renderizacao_completa_e_parcial(self):
         for namespace in self.namespaces:
