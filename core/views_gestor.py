@@ -1,6 +1,5 @@
 from .archiving import filtrar_arquivadas
 from urllib import response
-from collections import defaultdict
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import render, get_object_or_404, redirect
@@ -10,6 +9,7 @@ from .models import Cargo, Solicitacao, Lotacao, TipoDocumento
 from django.core.paginator import Paginator
 from django.contrib.auth import get_user_model
 from .decorators import aprovador_required, check_is_aprovador, is_aprovador_solicitacao
+from .visibilidade_solicitacoes import lotacoes_visiveis_por_chefia, tem_acesso_integral
 from . import services 
 from django.utils.safestring import mark_safe
 from django.db.models import Q, Count
@@ -190,34 +190,6 @@ def gestor_dashboard_view(request):
 
     return render(request, 'painel/gestor/dashboard.html', context)
 
-def _lotacoes_visiveis_na_listagem(lotacoes, usuario, hierarquia):
-    subordinadas = defaultdict(list)
-    raizes = []
-    for lotacao in lotacoes:
-        subordinadas[lotacao.lotacao_pai_id].append(lotacao)
-        if lotacao.chefia_id == usuario.pk:
-            raizes.append(lotacao)
-
-    visiveis = {lotacao.pk for lotacao in raizes}
-    abertas = raizes.copy()
-    while abertas:
-        lotacao = abertas.pop()
-        for filha in subordinadas[lotacao.pk]:
-            if filha.pk in visiveis:
-                continue
-            chefia = next((
-                pessoa for pessoa in (filha.chefia, filha.chefia_secundaria)
-                if pessoa and pessoa.is_active and not pessoa.is_ausente
-            ), None)
-            if chefia and (
-                hierarquia is None or not chefia.cargo_id or chefia.cargo.hierarquia <= hierarquia
-            ):
-                continue
-            visiveis.add(filha.pk)
-            abertas.append(filha)
-    return [lotacao for lotacao in lotacoes if lotacao.pk in visiveis]
-
-
 @login_required(login_url='login')
 def gestor_solicitacoes_view(request):
     search_query = request.GET.get('q', '')
@@ -229,17 +201,10 @@ def gestor_solicitacoes_view(request):
     page_number = request.GET.get('page')
 
     usuario = request.user
-    hierarquia = usuario.cargo.hierarquia if usuario.cargo_id else None
     lotacoes = Lotacao.objects.order_by('nome_lotacao', 'pk')
     solicitacoes_list = Solicitacao.objects.all()
-    acesso_total = hierarquia == Cargo.HierarquiaChoices.DIRETOR or usuario.groups.filter(
-        name__in=('DP', 'SYSTEM_ADMIN', 'TIC'),
-    ).exists()
-    if not acesso_total:
-        lotacoes = _lotacoes_visiveis_na_listagem(
-            lotacoes.select_related('chefia__cargo', 'chefia_secundaria__cargo'),
-            usuario, hierarquia,
-        )
+    if not tem_acesso_integral(usuario):
+        lotacoes = lotacoes_visiveis_por_chefia(usuario)
         if not lotacoes and not check_is_aprovador(request):
             raise PermissionDenied
         solicitacoes_list = solicitacoes_list.filter(colaborador__lotacao__in=lotacoes)

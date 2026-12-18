@@ -31,6 +31,7 @@ from core.services import get_config, set_config
 from .decorators import dp_required
 from .models import Cargo, CustomUser, Lotacao, Notificacao, Solicitacao, TipoDocumento
 from .forms import CustomPasswordResetForm, SenhaDefinitivaForm, CustomSetPasswordForm
+from .visibilidade_solicitacoes import obter_solicitacao_visivel
 
 User = get_user_model()
 BASE_DIR = getattr(settings, 'BASE_DIR', Path(__file__).resolve().parent.parent)
@@ -379,7 +380,7 @@ def indisponibilidade_view(request):
 
 @login_required
 def gerar_pdf_solicitacao_view(request, solicitacao_id):
-    solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id)
+    solicitacao = obter_solicitacao_visivel(request.user, solicitacao_id)
     return render(request, 'pdf/_report_solicitacao.html', _contexto_impressao_solicitacao(request, solicitacao))
 
 

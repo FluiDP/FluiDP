@@ -272,3 +272,50 @@ class SolicitacoesListagemTests(TestCase):
         for namespace in self.namespaces:
             self.get_listing(namespace, {'sort': 'status'}, htmx=False)
             self.get_listing(namespace, {'sort': 'status'}, htmx=True)
+
+    def test_detalhes_historico_e_impressao_respeitam_chefia_padrao(self):
+        nivel = Cargo.objects.create(nome_cargo='Padrão', hierarquia=Cargo.HierarquiaChoices.PADRAO)
+        chefia = CustomUser.objects.create_user(username='chefia_padrao', cargo=nivel)
+        outra_chefia = CustomUser.objects.create_user(username='outra_chefia_padrao', cargo=nivel)
+        raiz = Lotacao.objects.create(nome_lotacao='Chefia Padrão', chefia=chefia)
+        livre = Lotacao.objects.create(nome_lotacao='Sem chefia', lotacao_pai=raiz)
+        bloqueio = Lotacao.objects.create(nome_lotacao='Mesmo nível', lotacao_pai=raiz, chefia=outra_chefia)
+        ramo = Lotacao.objects.create(nome_lotacao='Ramo bloqueado', lotacao_pai=bloqueio)
+        direta = Lotacao.objects.create(nome_lotacao='Chefia direta no ramo', lotacao_pai=bloqueio, chefia=chefia)
+        rotas = (
+            'colaborador:get_solicitacao_detalhes', 'colaborador:solicitacao_logs',
+            'mobile:get_solicitacao_detalhes', 'mobile:solicitacao_logs',
+            'gerar_pdf_solicitacao', 'mobile:gerar_pdf_solicitacao',
+        )
+        self.client.force_login(chefia)
+        for lotacao, esperado in ((raiz, 200), (livre, 200), (ramo, 404), (direta, 200)):
+            autor = CustomUser.objects.create_user(username=f'autor_detalhes_{lotacao.pk}', lotacao=lotacao)
+            sol = Solicitacao.objects.create(colaborador=autor, tipo_documento=self.documentos[0])
+            for rota in rotas:
+                with self.subTest(lotacao=lotacao.nome_lotacao, rota=rota):
+                    response = self.client.get(reverse(rota, args=[sol.pk]))
+                    self.assertEqual(response.status_code, esperado)
+                    if esperado == 200 and 'detalhes' in rota:
+                        self.assertFalse(response.context['pode_aprovar'])
+
+    def test_detalhes_preservam_acesso_dos_envolvidos_e_perfis_globais(self):
+        autor = self.colaboradores[0]
+        colega = self.colaboradores[1]
+        aprovador = CustomUser.objects.create_user(username='aprovador_designado')
+        alheio = CustomUser.objects.create_user(username='sem_vinculo')
+        sol = Solicitacao.objects.create(
+            colaborador=autor, colaborador_secundario=colega, aprovador_atual=aprovador,
+            tipo_documento=self.documentos[0], status=Solicitacao.StatusChoices.PENDENTE_GESTOR,
+        )
+        for usuario, esperado in ((autor, 200), (colega, 200), (aprovador, 200), (alheio, 404)):
+            self.client.force_login(usuario)
+            self.assertEqual(self.client.get(
+                reverse('colaborador:get_solicitacao_detalhes', args=[sol.pk]),
+            ).status_code, esperado)
+        for nome in ('DP', 'SYSTEM_ADMIN', 'TIC'):
+            grupo, _ = Group.objects.get_or_create(name=nome)
+            alheio.groups.set([grupo])
+            self.client.force_login(alheio)
+            self.assertEqual(self.client.get(
+                reverse('colaborador:solicitacao_logs', args=[sol.pk]),
+            ).status_code, 200)

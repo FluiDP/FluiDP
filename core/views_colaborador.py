@@ -5,11 +5,13 @@ from django.db.models import Q
 from django.shortcuts import render, get_object_or_404
 from django.views.decorators.http import require_POST
 from django.contrib.auth import get_user_model
+from django.contrib.auth.decorators import login_required
 from django.urls import reverse
 from django.utils.safestring import mark_safe
 
 from .models import LogAprovacao, Solicitacao, TipoDocumento, Cargo
 from .decorators import colaborador_required
+from .visibilidade_solicitacoes import obter_solicitacao_visivel
 from . import services
 
 User = get_user_model()
@@ -280,9 +282,9 @@ def salvar_solicitacao_view(request, tipo_doc_id):
             'url_retry': url_retry
         })
 
-@colaborador_required
+@login_required(login_url='login')
 def get_solicitacao_detalhes_view(request, solicitacao_id, voltar_colaborador_url=None):
-    solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id)
+    solicitacao = obter_solicitacao_visivel(request.user, solicitacao_id)
     user = request.user
 
     solicitante = solicitacao.colaborador
@@ -374,9 +376,9 @@ def get_solicitacao_detalhes_view(request, solicitacao_id, voltar_colaborador_ur
     
     return render(request, 'partials/_solicitacao_detalhes.html', context)
 
-@colaborador_required
+@login_required(login_url='login')
 def get_solicitacao_logs_view(request, solicitacao_id):
-    solicitacao = get_object_or_404(Solicitacao, id=solicitacao_id)
+    solicitacao = obter_solicitacao_visivel(request.user, solicitacao_id)
     logs = LogAprovacao.objects.filter(solicitacao=solicitacao).order_by('-data_acao')
 
     context = {
